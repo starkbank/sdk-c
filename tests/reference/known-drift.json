@@ -76,6 +76,11 @@
       "reason": "The docs list transactionIds as an Invoice filter and sdk-python's query() does not accept it. python is normative for the verb surface, and a filter no SDK has ever sent is not one this tier should be the first to prove against the API. Add the key when python does; -DSTARKBANK_LOOSE_QUERY sends it today."
     },
     {
+      "key": "resource.unjoined:cost-center:python",
+      "owner": "eduardo.santos@starkbank.com",
+      "reason": "app-docs development documents cost-center since 2026-11-30 and sdk-python has no package yet: CostCenter arrives with sdk-python#175, still open. python is normative for the resource surface, so sdk-c adds the CostCenter table in the PR that moves the sdk-python pin past #175; that move turns this entry STALE, which is the reminder."
+    },
+    {
       "key": "resource.unjoined:event-attempt:python",
       "owner": "eduardo.santos@starkbank.com",
       "reason": "The docs give event-attempt its own slug; sdk-python nests it as event/attempt. Both are right - the doc slug is a page and the python path is a package. sdk-c follows python and registers the resource EventAttempt, whose endpoint event/attempt core-c derives and the endpoint check confirms."
