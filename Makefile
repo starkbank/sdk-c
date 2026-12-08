@@ -2,7 +2,9 @@
 #
 #   make                static library
 #   make shared         shared library exporting only starkbank_*
-#   make bundle         one artifact with core-c, ecdsa-c and secp256k1 inside
+#   make bundle         one artifact with core-c, ecdsa-c and secp256k1 inside; the
+#                       shared one also carries a private libcrypto, the static one
+#                       needs the host's (-lcrypto)
 #   make bundle-curl    the same, with core-c's libcurl transport linked in
 #   make install        headers, libraries and starkbank.pc under PREFIX
 #   make test           both suites, offline, with a fake transport
@@ -69,6 +71,12 @@ SECP256K1_PREFIX ?= $(shell \
 	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /usr/local /usr; do \
 		if [ -f "$$p/include/secp256k1.h" ]; then echo $$p; break; fi; \
 	done)
+# libcrypto, from OpenSSL 3.0 or later: ecdsa-c signs with it on the P-256 and
+# P-384 curves. Pass the one prefix to every build in the chain.
+OPENSSL_PREFIX ?= $(shell \
+	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl /usr/local /usr; do \
+		if [ -f "$$p/include/openssl/evp.h" ]; then echo $$p; break; fi; \
+	done)
 
 CORE_LIB ?= $(firstword $(wildcard $(CORE_PREFIX)/libstarkcore.a $(CORE_PREFIX)/lib/libstarkcore.a))
 ECDSA_LIB ?= $(firstword $(wildcard $(ECDSA_PREFIX)/libstarkecdsa.a $(ECDSA_PREFIX)/lib/libstarkecdsa.a))
@@ -77,7 +85,13 @@ ECDSA_LIB ?= $(firstword $(wildcard $(ECDSA_PREFIX)/libstarkecdsa.a $(ECDSA_PREF
 CORE_CURL_LIB ?= $(firstword $(wildcard $(CORE_PREFIX)/libstarkcore_curl.a \
                                         $(CORE_PREFIX)/lib/libstarkcore_curl.a))
 SECP256K1_LIB ?= $(firstword $(wildcard $(SECP256K1_PREFIX)/lib/libsecp256k1.a \
-                                        $(SECP256K1_PREFIX)/libsecp256k1.a))
+                                        $(SECP256K1_PREFIX)/libsecp256k1.a \
+                                        $(SECP256K1_PREFIX)/lib/$(MULTIARCH)/libsecp256k1.a))
+# Debian and Ubuntu's libssl-dev keeps libcrypto.a under a multiarch directory.
+MULTIARCH := $(shell $(CC) -print-multiarch 2>/dev/null)
+OPENSSL_LIB ?= $(firstword $(wildcard $(OPENSSL_PREFIX)/lib/libcrypto.a \
+                                      $(OPENSSL_PREFIX)/lib64/libcrypto.a \
+                                      $(OPENSSL_PREFIX)/lib/$(MULTIARCH)/libcrypto.a))
 
 CFLAGS ?= -O2
 TEST_CFLAGS ?= -O1 -g
@@ -87,8 +101,8 @@ REQUIRED_CFLAGS = -std=c99 -pedantic -Wall -Wextra -Wshadow -Wconversion -Wstric
 ALL_CFLAGS = $(REQUIRED_CFLAGS) $(CFLAGS)
 CPPFLAGS += -Iinclude -Istarkc -Istarkbank -I$(CORE_PREFIX)/include \
             -I$(ECDSA_PREFIX)/include -I$(SECP256K1_PREFIX)/include
-LDFLAGS += -L$(SECP256K1_PREFIX)/lib
-LDLIBS += $(CORE_LIB) $(ECDSA_LIB) -lsecp256k1
+LDFLAGS += -L$(SECP256K1_PREFIX)/lib -L$(OPENSSL_PREFIX)/lib
+LDLIBS += $(CORE_LIB) $(ECDSA_LIB) -lsecp256k1 -lcrypto
 
 ENGINE_SOURCES = \
 	starkc/table.c \
@@ -219,7 +233,8 @@ DEPENDS = $(OBJECTS:.o=.d) starkc/facade_curl.d libstarkbank.d tests/run.d tests
 # STARKBANK_API is exported because STARKBANK_BUILD_SHARED turns it into
 # __declspec(dllexport). The .def beside each DLL lets an MSVC host make a .lib
 # with `lib /def:`. libgcc is linked statically so a DLL depends on the system
-# alone; bcrypt is ecdsa-c's random source on Windows.
+# alone; bcrypt is ecdsa-c's random source on Windows, and the others are what a
+# static MinGW libcrypto needs.
 UNAME := $(shell uname -s)
 ifneq (,$(filter Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,$(UNAME)))
   PLATFORM = windows
@@ -227,7 +242,11 @@ ifneq (,$(filter Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,
   SHARED_NAME = starkbank.dll
   SHARED_FLAGS = -shared -static-libgcc -Wl,--out-implib,lib$(@:.dll=).dll.a -Wl,--output-def,$(@:.dll=.def) \
                  -Wl,--exclude-libs,ALL
-  SYSTEM_LIBS = -lbcrypt
+  SYSTEM_LIBS = -lbcrypt -lws2_32 -lgdi32 -lcrypt32
+  # A static libcrypto inside a DLL frees a thread's state only when told the
+  # thread ended; starkc/winthread.c does that and nothing else. Every Windows
+  # shared build gets it, because the release's plain DLL embeds libcrypto too.
+  WINDOWS_THREAD_SOURCE = starkc/winthread.c
 else ifeq ($(UNAME),Darwin)
   PLATFORM = darwin
   PLATFORM_CFLAGS = -fvisibility=hidden -fPIC
@@ -263,7 +282,7 @@ endif
 
 .PHONY: all shared bundle bundle-curl install uninstall test test-engine test-slice \
         test-abi test-loose test-threads asan tsan leaks expand reflect \
-        check-exports check-handwritten check-header check-drift check-goldens \
+        test-winthreads test-winthreads-control check-exports check-handwritten check-header check-drift check-goldens \
         check-drift-pinned check-tools \
         samples samples-emit bindings print-ldflags dist check-dist clean version \
         sandbox sandbox-dist check-sandbox-env
@@ -289,18 +308,27 @@ libstarkbank.a: $(OBJECTS)
 shared: $(SHARED_NAME)
 
 $(SHARED_NAME): ALL_CFLAGS += -DSTARKBANK_BUILD_SHARED
-$(SHARED_NAME): $(SOURCES) exports.txt exports.map
-	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) -o $@ $(SOURCES) \
+$(SHARED_NAME): $(SOURCES) $(WINDOWS_THREAD_SOURCE) exports.txt exports.map
+	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) -o $@ $(SOURCES) $(WINDOWS_THREAD_SOURCE) \
 		$(LDFLAGS) $(LDLIBS)
 
 # One artifact for a host that must name a single library: Delphi, .NET, and
-# anything loading a DLL by name. core-c, ecdsa-c and secp256k1 go inside, and
-# the export list keeps them there - a host that loads this must not find our
-# starkcore on top of its own.
+# anything loading a DLL by name. core-c, ecdsa-c and secp256k1 go inside both
+# halves, and the export list keeps them there - a host that loads this must not
+# find our starkcore on top of its own.
+#
+# libcrypto goes inside the shared library only. There the export list or
+# version script hides all of it, so the library carries a private OpenSSL 3.5
+# the host never sees. A static archive cannot hide anything: libcrypto has
+# about 2,400 global symbols with no prefix, and merging them in would collide
+# with, or silently override, the OpenSSL a host links for its own TLS. So the
+# static bundle leaves libcrypto out and the host links its own, 3.0 or later
+# (-lcrypto, which starkbank_full.pc names in Requires.private).
 #
 # The static half is a merged archive rather than four: `make print-ldflags`
 # exists for the C/C++ shape, and this exists so nobody has to use it.
-BUNDLE_ARCHIVES = $(CORE_LIB) $(ECDSA_LIB) $(SECP256K1_LIB)
+BUNDLE_STATIC_ARCHIVES = $(CORE_LIB) $(ECDSA_LIB) $(SECP256K1_LIB)
+BUNDLE_ARCHIVES = $(BUNDLE_STATIC_ARCHIVES) $(OPENSSL_LIB)
 ifeq ($(PLATFORM),windows)
   BUNDLE_SHARED_NAME = starkbank_full.dll
   BUNDLE_CURL_SHARED_NAME = starkbank_full_curl.dll
@@ -309,6 +337,7 @@ ifeq ($(PLATFORM),windows)
   # the script is "No such file or directory" to it. Windows-style paths work
   # in both places, so the archives are converted once, here.
   ifneq (,$(shell command -v cygpath 2>/dev/null))
+    BUNDLE_STATIC_ARCHIVES := $(foreach archive,$(BUNDLE_STATIC_ARCHIVES),$(shell cygpath -m '$(archive)'))
     BUNDLE_ARCHIVES := $(foreach archive,$(BUNDLE_ARCHIVES),$(shell cygpath -m '$(archive)'))
     CORE_CURL_LIB := $(if $(CORE_CURL_LIB),$(shell cygpath -m '$(CORE_CURL_LIB)'))
   endif
@@ -319,6 +348,8 @@ else ifeq ($(PLATFORM),darwin)
 else
   BUNDLE_SHARED_NAME = libstarkbank_full.so.$(ABI_VERSION)
   BUNDLE_CURL_SHARED_NAME = libstarkbank_full_curl.so.$(ABI_VERSION)
+  # A bundle with an undefined symbol would load and fail on first use.
+  BUNDLE_LINK_FLAGS = -Wl,-z,defs
 endif
 
 # The curl bundle is the one build where starkbank_client_set_curl_transport
@@ -356,37 +387,41 @@ libstarkbank_full_curl.a: $(CURL_OBJECTS)
 # $(3) the objects. binutils ar reads MRI scripts on Linux and on MinGW alike.
 ifeq ($(PLATFORM),darwin)
 define mergeArchive
-	$(MERGE) $(1) $(3) $(2) $(BUNDLE_ARCHIVES)
+	$(MERGE) $(1) $(3) $(2) $(BUNDLE_STATIC_ARCHIVES)
 endef
 else
 define mergeArchive
 	@{ echo "create $(1)"; \
 	   for object in $(3); do echo "addmod $$object"; done; \
-	   for archive in $(2) $(BUNDLE_ARCHIVES); do echo "addlib $$archive"; done; \
+	   for archive in $(2) $(BUNDLE_STATIC_ARCHIVES); do echo "addlib $$archive"; done; \
 	   echo save; echo end; } | $(AR) -M
 endef
 endif
 
 $(BUNDLE_SHARED_NAME): ALL_CFLAGS += -DSTARKBANK_BUILD_SHARED
-$(BUNDLE_SHARED_NAME): $(SOURCES) exports.txt exports.map
-	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) -o $@ $(SOURCES) $(BUNDLE_ARCHIVES) $(SYSTEM_LIBS)
+$(BUNDLE_SHARED_NAME): $(SOURCES) $(WINDOWS_THREAD_SOURCE) exports.txt exports.map
+	@test -n "$(OPENSSL_LIB)" || { echo "bundle: no static libcrypto.a under $(OPENSSL_PREFIX); pass OPENSSL_PREFIX or OPENSSL_LIB, or build OpenSSL with no-shared" >&2; exit 1; }
+	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) $(BUNDLE_LINK_FLAGS) -o $@ $(SOURCES) \
+		$(WINDOWS_THREAD_SOURCE) $(BUNDLE_ARCHIVES) $(SYSTEM_LIBS)
 
 $(BUNDLE_CURL_SHARED_NAME): ALL_CFLAGS += -DSTARKBANK_BUILD_SHARED -DSTARKBANK_WITH_CURL
-$(BUNDLE_CURL_SHARED_NAME): $(SOURCES) exports.txt exports.map
+$(BUNDLE_CURL_SHARED_NAME): $(SOURCES) $(WINDOWS_THREAD_SOURCE) exports.txt exports.map
 	@test -n "$(CORE_CURL_LIB)" || { echo "bundle-curl: build core-c with 'make curl' first" >&2; exit 1; }
-	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) -o $@ $(SOURCES) \
-		$(CORE_CURL_LIB) $(BUNDLE_ARCHIVES) -lcurl $(SYSTEM_LIBS)
+	@test -n "$(OPENSSL_LIB)" || { echo "bundle-curl: no static libcrypto.a under $(OPENSSL_PREFIX); pass OPENSSL_PREFIX or OPENSSL_LIB, or build OpenSSL with no-shared" >&2; exit 1; }
+	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) $(BUNDLE_LINK_FLAGS) -o $@ $(SOURCES) \
+		$(WINDOWS_THREAD_SOURCE) $(CORE_CURL_LIB) $(BUNDLE_ARCHIVES) -lcurl $(SYSTEM_LIBS)
 
 # Nobody should have to guess the static link order. The archives are listed
 # dependency-last because that is the only order a one-pass linker accepts.
 print-ldflags:
-	@echo "$(LDFLAGS) libstarkbank.a $(CORE_LIB) $(ECDSA_LIB) -lsecp256k1"
+	@echo "$(LDFLAGS) libstarkbank.a $(CORE_LIB) $(ECDSA_LIB) -lsecp256k1 -lcrypto"
 
 # The release tarball: everything a consumer needs for one OS and architecture,
 # named so the GitHub Release can hold one per platform (make dist works on
 # Linux, macOS and Windows under MSYS2). The plain archive is
-# for a C host that links core-c, ecdsa-c and secp256k1 itself; the two bundles
-# carry all three inside, so an FFI host loads one file. The .pc inside is made
+# for a C host that links core-c, ecdsa-c, secp256k1 and libcrypto itself; the
+# bundles carry the first three inside, and the shared ones libcrypto too, so an
+# FFI host loads one file. The static bundles need the host's -lcrypto. The .pc inside is made
 # relocatable with ${pcfiledir}, because a tarball has no prefix until it is
 # unpacked somewhere; starkbank_full.pc describes the bundle, which needs no
 # sibling .pc files. Symlinks give the Linux shared libraries their unversioned
@@ -396,6 +431,13 @@ print-ldflags:
 # their own HTTP stack through starkbank_client_set_transport. It ships the
 # import libraries and the .def files instead.
 DIST_ARCH := $(shell uname -m)
+ifeq ($(PLATFORM),windows)
+  DIST_RPATH =
+  DIST_RUN_ENV = env PATH="$(CURDIR)/$(DIST_DIR)/lib:$$PATH"
+else
+  DIST_RPATH = -Wl,-rpath,$(CURDIR)/$(DIST_DIR)/lib
+  DIST_RUN_ENV =
+endif
 DIST_NAME = starkbank-c-$(VERSION)-$(PLATFORM)-$(DIST_ARCH)
 DIST_DIR = dist/$(DIST_NAME)
 ifeq ($(PLATFORM),windows)
@@ -423,14 +465,18 @@ dist: $(DIST_DEPENDS)
 		> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
 	@printf 'Name: starkbank_full\nDescription: Stark Bank SDK with starkcore, starkecdsa and secp256k1 inside\n' \
 		>> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
-	@printf 'Version: %s\nLibs: -L$${libdir} -lstarkbank_full\nCflags: -I$${includedir}\n' "$(VERSION)" \
+	@printf 'Version: %s\nLibs: -L$${libdir} -lstarkbank_full\n' "$(VERSION)" \
 		>> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
+	@printf 'Requires.private: libcrypto\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
+	@$(if $(strip $(SYSTEM_LIBS)),printf 'Libs.private: $(strip $(SYSTEM_LIBS))\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc)
+	@printf 'Cflags: -I$${includedir}\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
 	@if [ "$(PLATFORM)" != "windows" ]; then \
 		sed -e 's/^Name: starkbank_full$$/Name: starkbank_full_curl/' \
 		    -e 's/ and secp256k1 inside$$/, secp256k1 and the libcurl transport inside/' \
 		    -e 's/-lstarkbank_full$$/-lstarkbank_full_curl/' \
+		    -e '/^Libs.private:/d' \
 		    $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc > $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
-		printf 'Libs.private: -lcurl\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
+		printf 'Libs.private: %s\n' '$(strip -lcurl $(SYSTEM_LIBS))' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
 	fi
 	install -m 644 bindings/Starkbank.cs bindings/starkbank.pas $(DIST_DIR)/bindings/
 	install -m 644 LICENSE THIRD-PARTY-NOTICES README.md CHANGELOG.md $(DIST_DIR)/
@@ -447,6 +493,8 @@ dist: $(DIST_DEPENDS)
 # A bundle built where no static libsecp256k1 was found carries none, so a
 # program linking it needs the system one. The release jobs build it static.
 DIST_SECP256K1 = $(if $(SECP256K1_LIB),,-L$(SECP256K1_PREFIX)/lib -lsecp256k1)
+# The static bundle never carries libcrypto, so its consumer always links one.
+DIST_OPENSSL = -L$(OPENSSL_PREFIX)/lib -lcrypto
 
 # 0.1.0's tarball could not be compiled against: starkbank.h includes
 # starkcore.h, and only starkbank.h went in. This builds tests/consumer.c
@@ -459,9 +507,15 @@ check-dist:
 			echo "check-dist: no starkbank_full_curl.pc beside the curl bundle" >&2; exit 1; }; \
 	fi
 	$(CC) -std=c99 -pedantic -Wall -Werror -I$(DIST_DIR)/include -o dist/consumer-check \
-		tests/consumer.c $(DIST_DIR)/lib/libstarkbank_full.a $(DIST_SECP256K1) $(SYSTEM_LIBS)
+		tests/consumer.c $(DIST_DIR)/lib/libstarkbank_full.a $(DIST_SECP256K1) $(DIST_OPENSSL) $(SYSTEM_LIBS)
+	dist/consumer-check
 	@rm -f dist/consumer-check dist/consumer-check.exe
-	@echo "check-dist: a program builds from $(DIST_DIR) alone"
+	@echo "check-dist: a program builds from $(DIST_DIR) alone, against the static bundle"
+	$(CC) -std=c99 -pedantic -Wall -Werror -I$(DIST_DIR)/include -o dist/consumer-check-shared \
+		tests/consumer.c -L$(DIST_DIR)/lib -lstarkbank_full $(DIST_RPATH)
+	$(DIST_RUN_ENV) dist/consumer-check-shared
+	@rm -f dist/consumer-check-shared dist/consumer-check-shared.exe
+	@echo "check-dist: and against the shared bundle, whose private libcrypto signs with P-384"
 
 starkbank.pc: include/starkbank.h
 	@printf 'prefix=%s\nexec_prefix=$${prefix}\nlibdir=%s\nincludedir=%s\n\n' \
@@ -730,12 +784,46 @@ check-exports: libstarkbank.a shared
 		nm libstarkbank_full_curl.a | grep -q 'T _*starkcore_transport_curl' || { \
 			echo "check-exports: libstarkbank_full_curl.a carries no curl transport"; exit 1; }; \
 		echo "check-exports: the curl bundles carry starkcore_transport_curl and link libcurl"; fi
+	@for archive in libstarkbank_full.a libstarkbank_full_curl.a; do \
+		test -f $$archive || continue; \
+		$(call ARCHIVE_EXTERNALS,$$archive) | grep -Ev '^(starkbank|starkcore|starkecdsa|secp256k1)' > exports.unexpected || true; \
+		if [ -s exports.unexpected ]; then \
+			echo "unexpected external symbols in $$archive (libcrypto merged back in?):"; \
+			head -5 exports.unexpected; exit 1; fi; \
+		echo "check-exports: $$archive defines only starkbank, starkcore, starkecdsa and secp256k1 symbols"; \
+	done
 	@rm -f exports.unexpected
 	@$(call assertExportCount,$(SHARED_NAME))
 	@archive=$$($(call ARCHIVE_EXTERNALS,libstarkbank.a) | grep -c '^starkbank'); \
 	exported=$$($(call EXPORTS_OF,$(SHARED_NAME)) | grep -c 'starkbank_'); \
 	echo "check-exports: $$archive external symbols in libstarkbank.a, all starkbank*;" \
 		"$$exported exported from $(SHARED_NAME), all starkbank_*"
+
+# Windows only, in CI's MinGW leg: many short threads each sign once with a
+# P-384 key through the bundle DLL, and PrivateUsage must not climb. It proves
+# starkc/winthread.c releases a static libcrypto's per-thread state. Not run
+# where there is no DLL: the Unix shared libraries free it through pthread keys.
+test-winthreads: bundle
+	@test "$(PLATFORM)" = windows || { echo "test-winthreads: Windows only" >&2; exit 1; }
+	$(CC) -std=gnu99 -Wall -Werror -Iinclude -I$(CORE_PREFIX)/include -o tests/winthreads \
+		tests/winthreads.c -L. -lstarkbank_full -lpsapi
+	env PATH=".:$$PATH" ./tests/winthreads
+
+# The negative control: the same DLL built without starkc/winthread.c. The test
+# must FAIL against it, and for the leak and nothing else, or a green
+# test-winthreads proves nothing. This target passes only when it does.
+starkbank_full_nothread.dll: ALL_CFLAGS += -DSTARKBANK_BUILD_SHARED
+starkbank_full_nothread.dll: $(SOURCES) exports.txt exports.map
+	$(CC) $(ALL_CFLAGS) $(CPPFLAGS) $(SHARED_FLAGS) -o $@ $(SOURCES) $(BUNDLE_ARCHIVES) $(SYSTEM_LIBS)
+
+test-winthreads-control: starkbank_full_nothread.dll
+	@test "$(PLATFORM)" = windows || { echo "test-winthreads-control: Windows only" >&2; exit 1; }
+	$(CC) -std=gnu99 -Wall -Werror -Iinclude -I$(CORE_PREFIX)/include -o tests/winthreads-control \
+		tests/winthreads.c -L. -lstarkbank_full_nothread -lpsapi
+	@out=$$(env PATH=".:$$PATH" ./tests/winthreads-control 2>&1); echo "$$out"; \
+	echo "$$out" | grep -q 'thread state leaks' || { \
+		echo "test-winthreads-control: the test did not fail for the leak without winthread.c" >&2; exit 1; }
+	@echo "test-winthreads-control: without winthread.c the test fails, as it must"
 
 # Every STARKBANK_API declaration is exported and nothing else is: the two
 # counts agree or the check fails, and a reader that misparses the export
@@ -820,7 +908,7 @@ clean:
 	rm -f libstarkbank_full*.a libstarkbank_full*.dylib libstarkbank_full*.so.* libstarkbank_full*.d
 	rm -f tools/reflect tools/reflect.o
 	rm -f handwritten.expanded handwritten.byhand handwritten.declared handwritten.missing
-	rm -f tests/threads tests/tsan tests/run tests/asan tests/asanslice tests/slice tests/abi tests/loose tests/looseslice
+	rm -f tests/winthreads tests/winthreads.exe tests/winthreads-control tests/winthreads-control.exe tests/threads tests/tsan tests/run tests/asan tests/asanslice tests/slice tests/abi tests/loose tests/looseslice
 	rm -f tests/fixtures/*.o tests/*.d
 	rm -rf samples/build tests/threads.dSYM tests/tsan.dSYM tests/run.dSYM tests/asan.dSYM tests/asanslice.dSYM tests/slice.dSYM \
 	       tests/abi.dSYM tests/loose.dSYM tests/looseslice.dSYM

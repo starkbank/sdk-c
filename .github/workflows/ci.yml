@@ -21,8 +21,11 @@ permissions:
 # contents:read on ecdsa-c and app-docs) and STARK_INFRA_TOKEN (owner starkinfra,
 # contents:read on core-c), falling back to the automatic token once public. A fork PR has neither and stays red.
 env:
-  CORE_C_REF: v0.1.1
-  ECDSA_C_REF: v0.1.1
+  CORE_C_REF: v0.2.0
+  ECDSA_C_REF: v0.2.0
+  # libsecp256k1 v0.7.1 by commit, as the release builds it: a tag can be moved.
+  SECP256K1_REF: v0.7.1
+  SECP256K1_COMMIT: 1a53f4961f337b4d166c25fce72ef0dc88806618
   # The drift checker reads sdk-python at the sha tests/reference/sdk-python.sha
   # pins and app-docs at its default branch. Neither is imported and neither is
   # written; both are inputs.
@@ -58,20 +61,24 @@ jobs:
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1, libcurl and valgrind
+      # One OpenSSL prefix for every build in the chain, exported for the steps
+      # after this one.
+      - name: Install libsecp256k1, OpenSSL, libcurl and valgrind
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y libsecp256k1-dev libcurl4-openssl-dev valgrind
+            sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind
+            echo "OPENSSL_PREFIX=/usr" >> "$GITHUB_ENV"
           else
-            brew install secp256k1
+            brew install secp256k1 openssl@3
+            echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           fi
 
       - name: Build the siblings
         run: |
-          make -C starkbank/ecdsa-c
-          make -C starkinfra/core-c
-          make -C starkinfra/core-c curl
+          make -C starkbank/ecdsa-c OPENSSL_PREFIX="$OPENSSL_PREFIX"
+          make -C starkinfra/core-c OPENSSL_PREFIX="$OPENSSL_PREFIX"
+          make -C starkinfra/core-c OPENSSL_PREFIX="$OPENSSL_PREFIX" curl
 
       - name: Library, under the full warning set with -Werror
         run: make -C starkbank/sdk-c CFLAGS="-O2 -Werror"
@@ -152,15 +159,15 @@ jobs:
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1 and clang
+      - name: Install libsecp256k1, OpenSSL and clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecp256k1-dev clang
+          sudo apt-get install -y libsecp256k1-dev libssl-dev clang
 
       - name: Build the siblings
         run: |
-          make -C starkbank/ecdsa-c
-          make -C starkinfra/core-c
+          make -C starkbank/ecdsa-c OPENSSL_PREFIX=/usr
+          make -C starkinfra/core-c OPENSSL_PREFIX=/usr
 
       - name: One client, eight threads
         run: make -C starkbank/sdk-c tsan CC=clang
@@ -225,15 +232,15 @@ jobs:
           token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           path: starkbank/ecdsa-python
 
-      - name: Install libsecp256k1
+      - name: Install libsecp256k1 and OpenSSL
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecp256k1-dev
+          sudo apt-get install -y libsecp256k1-dev libssl-dev
 
       - name: Build the siblings
         run: |
-          make -C starkbank/ecdsa-c
-          make -C starkinfra/core-c
+          make -C starkbank/ecdsa-c OPENSSL_PREFIX=/usr
+          make -C starkinfra/core-c OPENSSL_PREFIX=/usr
 
       - name: Tables against sdk-python and the docs JSON
         run: make -C starkbank/sdk-c check-drift-pinned
@@ -335,12 +342,15 @@ jobs:
         run: |
           pacman -Sy --noconfirm
           pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
-            mingw-w64-ucrt-x86_64-ninja make git perl
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl make git perl
           gcc --version | head -1
 
       - name: libsecp256k1, static, with the recovery module
         run: |
-          git clone --depth 1 --branch v0.7.1 https://github.com/bitcoin-core/secp256k1 secp256k1-src
+          git init -q secp256k1-src
+          git -C secp256k1-src remote add origin https://github.com/bitcoin-core/secp256k1
+          git -C secp256k1-src fetch --depth 1 origin "$SECP256K1_COMMIT"
+          git -C secp256k1-src checkout -q FETCH_HEAD
           cmake -S secp256k1-src -B secp256k1-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF -DSECP256K1_ENABLE_MODULE_RECOVERY=ON \
             -DSECP256K1_BUILD_TESTS=OFF -DSECP256K1_BUILD_EXHAUSTIVE_TESTS=OFF \
@@ -354,17 +364,19 @@ jobs:
       # ecdsa-c's objects would otherwise ask the linker for __imp_secp256k1_*.
       - name: Build the siblings
         run: |
-          make -C starkbank/ecdsa-c SECP256K1_PREFIX="$PWD/secp256k1-prefix" CFLAGS="-O2 -DSECP256K1_STATIC"
-          make -C starkinfra/core-c SECP256K1_PREFIX="$PWD/secp256k1-prefix"
+          make -C starkbank/ecdsa-c SECP256K1_PREFIX="$PWD/secp256k1-prefix" OPENSSL_PREFIX=/ucrt64 CFLAGS="-O2 -DSECP256K1_STATIC"
+          make -C starkinfra/core-c SECP256K1_PREFIX="$PWD/secp256k1-prefix" OPENSSL_PREFIX=/ucrt64
 
       - name: Library, suites, DLLs, exports and the tarball
         run: |
           prefix="$PWD/secp256k1-prefix"
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" CFLAGS="-O2 -Werror"
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" test
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" shared bundle
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" check-exports
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" dist
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 CFLAGS="-O2 -Werror"
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 test
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 shared bundle
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 check-exports
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 dist
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 test-winthreads
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX=/ucrt64 test-winthreads-control
           ls -la starkbank/sdk-c/dist/*/lib
 
       # What check-exports reads, kept visible so a binutils format change

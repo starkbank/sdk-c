@@ -98,6 +98,9 @@ typedef struct {
     char url[FAKE_MAX_CALLS][512];
     char body[FAKE_MAX_CALLS][2048];
     char userAgent[256];
+    char accessId[128];
+    char accessTime[64];
+    char accessSignature[512];
     int status;
     const char *reply;
     const char *replies[FAKE_MAX_CALLS];
@@ -126,6 +129,18 @@ static int STARKBANK_CALL fakeTransport(void *context, int method, const char *u
     for (index = 0; index < starkbank_headers_count(headers); index++) {
         if (equalStrings(starkbank_headers_name_at(headers, index), "User-Agent")) {
             snprintf(fake->userAgent, sizeof(fake->userAgent), "%s",
+                     starkbank_headers_value_at(headers, index));
+        }
+        if (equalStrings(starkbank_headers_name_at(headers, index), "Access-Id")) {
+            snprintf(fake->accessId, sizeof(fake->accessId), "%s",
+                     starkbank_headers_value_at(headers, index));
+        }
+        if (equalStrings(starkbank_headers_name_at(headers, index), "Access-Time")) {
+            snprintf(fake->accessTime, sizeof(fake->accessTime), "%s",
+                     starkbank_headers_value_at(headers, index));
+        }
+        if (equalStrings(starkbank_headers_name_at(headers, index), "Access-Signature")) {
+            snprintf(fake->accessSignature, sizeof(fake->accessSignature), "%s",
                      starkbank_headers_value_at(headers, index));
         }
     }
@@ -1231,6 +1246,93 @@ static void testParse(void)
     starkbank_client_free(client);
 }
 
+/* Builds a project from one fixture and frees it, so a key test cannot leak. */
+static int loadAndBuild(const char *fixture)
+{
+    starkbank_user *user = NULL;
+    char *pem = readFixture(fixture);
+    int code;
+
+    if (pem == NULL) {
+        return -1;
+    }
+    code = starkbank_project_new("1", STARKBANK_ENVIRONMENT_SANDBOX, pem, &user);
+    starkbank_user_free(user);
+    free(pem);
+    return code;
+}
+
+/* A project and an organization on P-384 keys: the first request each signs
+   verifies against the matching public key, so the key the facade accepted is
+   also one core-c can sign with. The message is what the API verifies,
+   "accessId:accessTime:body", and a GET has an empty body. */
+static void testP384(void)
+{
+    FakeTransport fake;
+    starkbank_user *user = NULL;
+    starkbank_client *client = NULL;
+    starkbank_entity *widget = NULL;
+    char *keyPem = readFixture("p384PrivateKey.pem");
+    char *publicPem = readFixture("p384PublicKey.pem");
+    char *otherPem = readFixture("publicKey.pem");
+    char message[1024];
+    int signedProject = 0;
+    int signedOrganization = 0;
+
+    startGroup("P-384 users sign requests");
+    if (keyPem == NULL || publicPem == NULL || otherPem == NULL) {
+        check("p384 fixtures", 0, NULL);
+        free(keyPem);
+        free(publicPem);
+        free(otherPem);
+        return;
+    }
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = widgetBody;
+    if (starkbank_project_new("5656565656565656", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, &user)
+            == STARKBANK_OK
+        && starkbank_client_new(user, &client) == STARKBANK_OK
+        && starkbank_client_set_transport(client, fakeTransport, &fake) == STARKBANK_OK
+        && starkbank_widget_get(client, "1", &widget, NULL) == STARKBANK_OK) {
+        snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+        signedProject = starkcore_auth_verify(publicPem, message, strlen(message),
+                                              fake.accessSignature) == STARKCORE_OK;
+    }
+    check("a P-384 project's Access-Signature verifies against its public key",
+          signedProject && equalStrings(fake.accessId, "project/5656565656565656"), NULL);
+    starkbank_entity_free(widget);
+    widget = NULL;
+    starkbank_client_free(client);
+    client = NULL;
+
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = widgetBody;
+    if (starkbank_organization_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, NULL, &user)
+            == STARKBANK_OK
+        && starkbank_client_new(user, &client) == STARKBANK_OK
+        && starkbank_client_set_transport(client, fakeTransport, &fake) == STARKBANK_OK
+        && starkbank_widget_get(client, "1", &widget, NULL) == STARKBANK_OK) {
+        snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+        signedOrganization = starkcore_auth_verify(publicPem, message, strlen(message),
+                                                   fake.accessSignature) == STARKCORE_OK;
+    }
+    check("a P-384 organization's Access-Signature verifies against its public key",
+          signedOrganization && equalStrings(fake.accessId, "organization/1234"), NULL);
+    snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+    check("the P-384 signature does not verify against another key, a secp256k1 one",
+          starkcore_auth_verify(otherPem, message, strlen(message), fake.accessSignature)
+              != STARKCORE_OK, NULL);
+    check("the P-384 signature does not verify over a changed message",
+          starkcore_auth_verify(publicPem, "x", 1, fake.accessSignature) != STARKCORE_OK, NULL);
+    starkbank_entity_free(widget);
+    starkbank_client_free(client);
+    free(keyPem);
+    free(publicPem);
+    free(otherPem);
+}
+
 static void testFacade(void)
 {
     starkbank_user *project = NULL;
@@ -1254,6 +1356,12 @@ static void testFacade(void)
     check("a bad key is refused at construction, not at the first request",
           starkbank_project_new("1", STARKBANK_ENVIRONMENT_SANDBOX, "not a pem", &project)
               == STARKCORE_ERROR_PRIVATE_KEY && project == NULL, NULL);
+    check("a P-256 private key is accepted, as the facade passes it to core-c",
+          loadAndBuild("p256PrivateKey.pem") == STARKBANK_OK, NULL);
+    check("a P-384 private key is accepted, as the facade passes it to core-c",
+          loadAndBuild("p384PrivateKey.pem") == STARKBANK_OK, NULL);
+    check("a P-521 private key is refused with the private-key error",
+          loadAndBuild("secp521r1PrivateKey.pem") == STARKCORE_ERROR_PRIVATE_KEY, NULL);
     check("a bad environment likewise",
           starkbank_project_new("1", 7, privatePem, &project) == STARKCORE_ERROR_ENVIRONMENT
           && project == NULL, NULL);
@@ -1335,6 +1443,7 @@ int main(void)
     testErrors();
     testParse();
     testFacade();
+    testP384();
     testClientSetters();
 
     free(privatePem);
