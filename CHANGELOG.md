@@ -40,6 +40,11 @@ name-keyed accessors.
 - The `.pc` file of each bundle gains `Requires.private: libcrypto`, and
   `Libs.private` for the platform's system libraries
 
+### Fixed
+- On Linux every shared library carried the SONAME `libstarkbank.so.1`, so a
+  host linking `-lstarkbank_full_curl` loaded the plain library at runtime,
+  which has no curl transport. Each library now names itself
+
 ## [0.2.1] - 2026-11-03
 
 ### Fixed

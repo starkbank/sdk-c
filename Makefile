@@ -258,7 +258,7 @@ else
   PLATFORM = linux
   PLATFORM_CFLAGS = -fvisibility=hidden -fPIC
   SHARED_NAME = libstarkbank.so.$(ABI_VERSION)
-  SHARED_FLAGS = -shared -Wl,-soname,$(SHARED_NAME) -Wl,--version-script,exports.map \
+  SHARED_FLAGS = -shared -Wl,-soname,$(@F) -Wl,--version-script,exports.map \
                  -Wl,--exclude-libs,ALL
   SYSTEM_LIBS = -pthread
 endif
@@ -514,6 +514,9 @@ check-dist:
 	$(CC) -std=c99 -pedantic -Wall -Werror -I$(DIST_DIR)/include -o dist/consumer-check-shared \
 		tests/consumer.c -L$(DIST_DIR)/lib -lstarkbank_full $(DIST_RPATH)
 	$(DIST_RUN_ENV) dist/consumer-check-shared
+	@if [ "$(PLATFORM)" = "linux" ]; then \
+		readelf -d dist/consumer-check-shared | grep NEEDED | grep -q 'libstarkbank_full\.so' || { \
+			echo "check-dist: the shared consumer does not name libstarkbank_full in NEEDED"; exit 1; }; fi
 	@rm -f dist/consumer-check-shared dist/consumer-check-shared.exe
 	@echo "check-dist: and against the shared bundle, whose private libcrypto signs with P-384"
 
