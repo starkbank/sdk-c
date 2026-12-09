@@ -702,10 +702,11 @@ else
   DEPENDENCY_LISTING = ldd
 endif
 
+# The static bundle carries no libcrypto, so the sandbox links it like any consumer.
 sandbox: check-sandbox-env libstarkbank_full_curl.a $(SANDBOX_SOURCES)
 	@mkdir -p tests/sandbox/build
 	$(CC) $(SANDBOX_CFLAGS) -Iinclude -I$(CORE_PREFIX)/include -o tests/sandbox/build/run \
-		$(SANDBOX_SOURCES) libstarkbank_full_curl.a -lcurl $(SYSTEM_LIBS)
+		$(SANDBOX_SOURCES) libstarkbank_full_curl.a -lcurl $(DIST_SECP256K1) $(DIST_OPENSSL) $(SYSTEM_LIBS)
 	@./tests/sandbox/build/run; code=$$?; [ $$code -eq 0 ] || { echo "sandbox: exit $$code" >&2; exit $$code; }
 
 # The same sources against an unpacked release tarball and nothing else, the
