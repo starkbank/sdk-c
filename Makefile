@@ -68,13 +68,14 @@ ECDSA_PREFIX ?= $(shell \
 		if [ -f "$$p/include/starkecdsa.h" ]; then echo $$p; break; fi; \
 	done)
 SECP256K1_PREFIX ?= $(shell \
-	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /usr/local /usr; do \
+	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /ucrt64 /usr/local /usr; do \
 		if [ -f "$$p/include/secp256k1.h" ]; then echo $$p; break; fi; \
 	done)
 # libcrypto, from OpenSSL 3.0 or later: ecdsa-c signs with it on the P-256 and
 # P-384 curves. Pass the one prefix to every build in the chain.
 OPENSSL_PREFIX ?= $(shell \
-	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl /usr/local /usr; do \
+	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl \
+		/ucrt64 /usr/local /usr; do \
 		if [ -f "$$p/include/openssl/evp.h" ]; then echo $$p; break; fi; \
 	done)
 
@@ -323,7 +324,7 @@ $(SHARED_NAME): $(SOURCES) $(WINDOWS_THREAD_SOURCE) exports.txt exports.map
 # about 2,400 global symbols with no prefix, and merging them in would collide
 # with, or silently override, the OpenSSL a host links for its own TLS. So the
 # static bundle leaves libcrypto out and the host links its own, 3.0 or later
-# (-lcrypto, which starkbank_full.pc names in Requires.private).
+# (-lcrypto, which starkbank_full.pc lists in Libs.private).
 #
 # The static half is a merged archive rather than four: `make print-ldflags`
 # exists for the C/C++ shape, and this exists so nobody has to use it.
@@ -467,8 +468,7 @@ dist: $(DIST_DEPENDS)
 		>> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
 	@printf 'Version: %s\nLibs: -L$${libdir} -lstarkbank_full\n' "$(VERSION)" \
 		>> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
-	@printf 'Requires.private: libcrypto\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
-	@$(if $(strip $(SYSTEM_LIBS)),printf 'Libs.private: $(strip $(SYSTEM_LIBS))\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc)
+	@printf 'Libs.private: %s\n' '$(strip -lcrypto $(SYSTEM_LIBS))' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
 	@printf 'Cflags: -I$${includedir}\n' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc
 	@if [ "$(PLATFORM)" != "windows" ]; then \
 		sed -e 's/^Name: starkbank_full$$/Name: starkbank_full_curl/' \
@@ -476,7 +476,7 @@ dist: $(DIST_DEPENDS)
 		    -e 's/-lstarkbank_full$$/-lstarkbank_full_curl/' \
 		    -e '/^Libs.private:/d' \
 		    $(DIST_DIR)/lib/pkgconfig/starkbank_full.pc > $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
-		printf 'Libs.private: %s\n' '$(strip -lcurl $(SYSTEM_LIBS))' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
+		printf 'Libs.private: %s\n' '$(strip -lcurl -lcrypto $(SYSTEM_LIBS))' >> $(DIST_DIR)/lib/pkgconfig/starkbank_full_curl.pc; \
 	fi
 	install -m 644 bindings/Starkbank.cs bindings/starkbank.pas $(DIST_DIR)/bindings/
 	install -m 644 LICENSE THIRD-PARTY-NOTICES README.md CHANGELOG.md $(DIST_DIR)/
@@ -518,6 +518,16 @@ check-dist:
 		readelf -d dist/consumer-check-shared | grep NEEDED | grep -q 'libstarkbank_full\.so' || { \
 			echo "check-dist: the shared consumer does not name libstarkbank_full in NEEDED"; exit 1; }; fi
 	@rm -f dist/consumer-check-shared dist/consumer-check-shared.exe
+	# The shared bundle carries its own libcrypto, so a host with no libcrypto.pc
+	# must still resolve it. PKG_CONFIG_LIBDIR keeps every system .pc out of it.
+	@for pc in starkbank_full $(if $(filter windows,$(PLATFORM)),,starkbank_full_curl); do \
+		flags=$$(PKG_CONFIG_LIBDIR=$(DIST_DIR)/lib/pkgconfig pkg-config --cflags --libs $$pc) || { \
+			echo "check-dist: pkg-config cannot resolve $$pc from $(DIST_DIR) alone" >&2; exit 1; }; \
+		$(CC) -std=c99 -pedantic -Wall -Werror -o dist/consumer-check-pc tests/consumer.c $$flags $(DIST_RPATH) || exit 1; \
+		$(DIST_RUN_ENV) dist/consumer-check-pc || exit 1; \
+		echo "check-dist: $$pc links and runs from its pkg-config output alone"; \
+	done
+	@rm -f dist/consumer-check-pc dist/consumer-check-pc.exe
 	@echo "check-dist: and against the shared bundle, whose private libcrypto signs with P-384"
 
 starkbank.pc: include/starkbank.h

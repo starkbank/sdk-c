@@ -175,7 +175,7 @@ packaging.
 starkbank-c-<version>-<os>-<arch>/
   include/starkbank.h            the ABI
   lib/libstarkbank.a             this tier only: link core-c, ecdsa-c, libsecp256k1 and libcrypto yourself
-  lib/libstarkbank.dylib|.so.1   the same, shared
+  lib/libstarkbank.dylib|.so.1   the same, shared, with core-c, ecdsa-c, libsecp256k1 and libcrypto inside
   lib/libstarkbank_full.a        core-c, ecdsa-c and libsecp256k1 inside; link the host's OpenSSL 3.0+ (-lcrypto)
   lib/libstarkbank_full.dylib|.so.1   the same with a private libcrypto 3.5.10 inside
   lib/libstarkbank_full_curl.*   the bundle with core-c's libcurl transport; links the system libcurl
@@ -204,10 +204,12 @@ shipped bindings. `pkg-config --with-path=<dir>/lib/pkgconfig --cflags --libs
 starkbank_full` gives the bundle's flags. The static bundle does not contain
 libcrypto: a static archive cannot hide its 2,400 unprefixed symbols, and they
 would collide with the OpenSSL your host already links. Link OpenSSL 3.0 or
-later yourself (`-lcrypto`; `pkg-config --static` adds it). The shared bundle
-carries a private libcrypto 3.5.10 that nothing outside it can see. The plain
-shared library is for hosts that have the siblings installed; the bundles are
-the portable ones. Each tarball comes with a `.sha256` to verify it against.
+later yourself (`-lcrypto`; `pkg-config --static` adds it). On macOS with
+Homebrew's keg-only openssl@3, a `--static` link of the full bundle also needs
+`-L$(brew --prefix openssl@3)/lib`. The shared bundle carries a private
+libcrypto 3.5.10 that nothing outside it can see. The release's plain shared
+library carries the siblings and libcrypto inside too; the bundles are the
+portable ones. Each tarball comes with a `.sha256` to verify it against.
 
 Cutting a release: bump `STARKBANK_VERSION` in `include/starkbank.h`, move
 the CHANGELOG's Unreleased entries under the version, merge, then tag

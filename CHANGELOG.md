@@ -32,13 +32,16 @@ name-keyed accessors.
 - The shared bundles carry a private OpenSSL libcrypto 3.5.10, built from a
   pinned commit with `no-shared no-dso no-autoload-config`, and the release
   builds libsecp256k1 from a pinned commit too. The static bundles do not carry
-  libcrypto, which a static archive cannot hide: link OpenSSL 3.0 or later
-  (`-lcrypto`, listed in `Libs.private` of the `.pc` file), as a program linking
-  the plain archives does, after `-lsecp256k1`. The Makefile finds it through
+  libcrypto, which a static archive cannot hide: the static bundles need the
+  host's OpenSSL 3.0 or later (`-lcrypto`, listed in `Libs.private` of the
+  bundle `.pc` files), as a program linking the plain archives does, after
+  `-lsecp256k1`. The Makefile finds it through
   `OPENSSL_PREFIX`. The Windows system libraries gain `-lws2_32 -lgdi32
   -lcrypt32`, and a Windows DLL reports thread exits to libcrypto
-- The `.pc` file of each bundle gains `Requires.private: libcrypto`, and
-  `Libs.private` for the platform's system libraries
+- The `Libs.private` line of each bundle `.pc` file lists `-lcrypto` and the
+  platform's system libraries. The files never require a `libcrypto.pc`, so the
+  shared bundle resolves through pkg-config on a host with no OpenSSL
+  development files
 
 ### Fixed
 - On Linux every shared library carried the SONAME `libstarkbank.so.1`, so a

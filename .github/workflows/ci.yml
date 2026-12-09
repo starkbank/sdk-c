@@ -67,10 +67,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind
+            sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind pkg-config
             echo "OPENSSL_PREFIX=/usr" >> "$GITHUB_ENV"
           else
-            brew install secp256k1 openssl@3
+            brew install secp256k1 openssl@3 pkgconf
             echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           fi
 
@@ -342,7 +342,7 @@ jobs:
         run: |
           pacman -Sy --noconfirm
           pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
-            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl make git perl
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-pkgconf make git perl
           gcc --version | head -1
 
       - name: libsecp256k1, static, with the recovery module
