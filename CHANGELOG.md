@@ -19,9 +19,34 @@ name-keyed accessors.
 ## [Unreleased]
 
 ### Added
+- Project and organization keys may be prime256v1 or secp384r1 as well as
+  secp256k1, through core-c 0.2.0. The SDK loads and signs with such keys;
+  whether the API accepts them is the API's decision, and if it refuses one the
+  failure appears on the first request. Any other curve is refused with the
+  private-key error
 - `make sandbox` / `make sandbox-dist`: the live sandbox suite QA runs per
   card, one group per card under `tests/sandbox/`, built from the public
   header against the curl bundle or an unpacked release tarball
+
+### Changed
+- The shared bundles carry a private OpenSSL libcrypto 3.5.10, built from a
+  pinned commit with `no-shared no-dso no-autoload-config`, and the release
+  builds libsecp256k1 from a pinned commit too. The static bundles do not carry
+  libcrypto, which a static archive cannot hide: the static bundles need the
+  host's OpenSSL 3.0 or later (`-lcrypto`, listed in `Libs.private` of the
+  bundle `.pc` files), as a program linking the plain archives does, after
+  `-lsecp256k1`. The Makefile finds it through
+  `OPENSSL_PREFIX`. The Windows system libraries gain `-lws2_32 -lgdi32
+  -lcrypt32`, and a Windows DLL reports thread exits to libcrypto
+- The `Libs.private` line of each bundle `.pc` file lists `-lcrypto` and the
+  platform's system libraries. The files never require a `libcrypto.pc`, so the
+  shared bundle resolves through pkg-config on a host with no OpenSSL
+  development files
+
+### Fixed
+- On Linux every shared library carried the SONAME `libstarkbank.so.1`, so a
+  host linking `-lstarkbank_full_curl` loaded the plain library at runtime,
+  which has no curl transport. Each library now names itself
 
 ## [0.2.1] - 2026-11-03
 

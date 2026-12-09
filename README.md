@@ -135,17 +135,19 @@ header block, a registry line and a `SOURCES` line. Adding a field is one line.
 ```
 make                 libstarkbank.a
 make shared          libstarkbank.dylib | libstarkbank.so.1, only starkbank_*
-make bundle          one artifact with core-c, ecdsa-c and secp256k1 inside
+make bundle          one artifact with core-c, ecdsa-c and secp256k1 inside (the shared one
+                     also carries libcrypto; the static one needs yours, -lcrypto)
 make bundle-curl     the same, with core-c's libcurl transport
 make install PREFIX=/usr/local
 make print-ldflags   the static link order, so nobody guesses it
 make dist            the release tarball for this OS and architecture
 ```
 
-`CORE_PREFIX`, `ECDSA_PREFIX` and `SECP256K1_PREFIX` are discovered the way
-core-c discovers its own: sibling checkout, Homebrew, `/usr/local`. Nothing is
-vendored, and `REQUIRED_CFLAGS` is kept apart from `CFLAGS` so a command-line
-override cannot drop `-fvisibility=hidden` and widen the exported surface.
+`CORE_PREFIX`, `ECDSA_PREFIX`, `SECP256K1_PREFIX` and `OPENSSL_PREFIX` are
+discovered the way core-c discovers its own: sibling checkout, Homebrew,
+`/usr/local`. Nothing is vendored, and `REQUIRED_CFLAGS` is kept apart from
+`CFLAGS` so a command-line override cannot drop `-fvisibility=hidden` and widen
+the exported surface.
 
 Two consumption shapes, because the consumers differ:
 
@@ -163,16 +165,19 @@ Every version tag publishes a GitHub Release with one tarball per platform,
 built by `.github/workflows/release.yml` from `make dist`: Linux x86_64 (built
 in an Ubuntu 22.04 container, so it needs glibc 2.35 or newer), macOS arm64,
 macOS x86_64 and Windows x86_64 (MinGW-w64 in MSYS2's UCRT64 environment). The
-bundles carry libsecp256k1 v0.7.1 built from source on Linux and Windows and
-Homebrew's on macOS; every job runs the suites before packaging.
+bundles carry libsecp256k1 v0.7.1, and the shared bundles OpenSSL libcrypto
+3.5.10; both are built from source, by commit, on every platform, and OpenSSL
+with `no-shared no-dso no-autoload-config` so the private copy never loads an
+`openssl.cnf`, an engine or a provider module. Every job runs the suites before
+packaging.
 
 ```
 starkbank-c-<version>-<os>-<arch>/
   include/starkbank.h            the ABI
-  lib/libstarkbank.a             this tier only: link core-c, ecdsa-c and libsecp256k1 yourself
-  lib/libstarkbank.dylib|.so.1   the same, shared
-  lib/libstarkbank_full.a        one artifact with core-c, ecdsa-c and libsecp256k1 inside
-  lib/libstarkbank_full.dylib|.so.1
+  lib/libstarkbank.a             this tier only: link core-c, ecdsa-c, libsecp256k1 and libcrypto yourself
+  lib/libstarkbank.dylib|.so.1   the same, shared, with core-c, ecdsa-c, libsecp256k1 and libcrypto inside
+  lib/libstarkbank_full.a        core-c, ecdsa-c and libsecp256k1 inside; link the host's OpenSSL 3.0+ (-lcrypto)
+  lib/libstarkbank_full.dylib|.so.1   the same with a private libcrypto 3.5.10 inside
   lib/libstarkbank_full_curl.*   the bundle with core-c's libcurl transport; links the system libcurl
   lib/pkgconfig/                  starkbank.pc (plain archive, requires the siblings' .pc files)
                                   and starkbank_full.pc (the bundle); both relocatable
@@ -186,18 +191,25 @@ own import library with `lib /def:starkbank_full.def /machine:x64`; the
 static archives are GCC/Clang archives and are not for MSVC. And there is no
 curl bundle: MSYS2's libcurl drags a chain of DLLs, and the Windows hosts this
 ABI exists for bring their own HTTP stack through
-`starkbank_client_set_transport`. The DLLs depend on the Universal C Runtime
-and `bcrypt.dll` only.
+`starkbank_client_set_transport`. A DLL imports the Universal C Runtime and
+`bcrypt.dll`, plus the `ws2_32.dll`, `gdi32.dll` and `crypt32.dll` a static
+libcrypto needs; there is no libcrypto DLL to ship. Each also has a
+`DllMain` that does one thing, telling libcrypto when a thread ends.
 
 Pick the bundle unless you already build the siblings: a C or C++ host links
 `-L<dir>/lib -lstarkbank_full` (or `-lstarkbank_full_curl` to get
 `starkbank_client_set_curl_transport`), a .NET or Delphi host loads
 `libstarkbank_full.dylib` / `libstarkbank_full.so.1` by name and uses the
 shipped bindings. `pkg-config --with-path=<dir>/lib/pkgconfig --cflags --libs
-starkbank_full` gives the bundle's flags. The plain shared library is built
-against the libsecp256k1 of the build machine and is for hosts that have the
-siblings installed; the bundles are the portable ones. Each tarball comes with
-a `.sha256` to verify it against.
+starkbank_full` gives the bundle's flags. The static bundle does not contain
+libcrypto: a static archive cannot hide its 2,400 unprefixed symbols, and they
+would collide with the OpenSSL your host already links. Link OpenSSL 3.0 or
+later yourself (`-lcrypto`; `pkg-config --static` adds it). On macOS with
+Homebrew's keg-only openssl@3, a `--static` link of the full bundle also needs
+`-L$(brew --prefix openssl@3)/lib`. The shared bundle carries a private
+libcrypto 3.5.10 that nothing outside it can see. The release's plain shared
+library carries the siblings and libcrypto inside too; the bundles are the
+portable ones. Each tarball comes with a `.sha256` to verify it against.
 
 Cutting a release: bump `STARKBANK_VERSION` in `include/starkbank.h`, move
 the CHANGELOG's Unreleased entries under the version, merge, then tag
@@ -289,16 +301,29 @@ cannot silence: it needs a recorded resolution naming which input won.
 
 ### Requirements
 
-`starkinfra/core-c`, `starkbank/ecdsa-c`, `libsecp256k1` 0.2 or newer, a C99
-compiler. The version floor is real: Ubuntu 22.04's `libsecp256k1-dev` is 0.1,
-whose `SECP256K1_CONTEXT_NONE` context cannot sign, and a build against it
-passes the compiler and fails every request - the release tarballs bundle
-v0.7.1 built from source for that reason. On Windows the compiler means
+`starkinfra/core-c`, `starkbank/ecdsa-c`, `libsecp256k1` 0.2 or newer, OpenSSL
+3.0 or later (libcrypto), a C99 compiler. The version floor is real: Ubuntu
+22.04's `libsecp256k1-dev` is 0.1, whose `SECP256K1_CONTEXT_NONE` context
+cannot sign, and a build against it passes the compiler and fails every
+request - the release tarballs bundle v0.7.1 built from source for that
+reason. On Windows the compiler means
 MinGW-w64 under MSYS2 (`make` works there unchanged; MSVC is compile-checked
 only), and a static libsecp256k1 needs ecdsa-c built with
 `CFLAGS="-O2 -DSECP256K1_STATIC"`: its header declares the API
 `__declspec(dllimport)` otherwise and the link asks for `__imp_secp256k1_*`.
 core-c older than 0.1.1 needs `CFLAGS="-O2 -DCJSON_HIDE_SYMBOLS"` there too, or
 its vendored cJSON rides along in every DLL's export table.
+Pass the same `OPENSSL_PREFIX=<dir>` to the ecdsa-c, core-c and sdk-c builds
+when OpenSSL is not where the Makefiles look. A program linking the plain
+archives or the static bundle adds `-lcrypto` after `-lsecp256k1`; the shared
+bundle needs nothing, and `make bundle` stops with a message when no static
+`libcrypto.a` is found for it.
+
+Project and organization keys may be secp256k1, prime256v1 (P-256) or
+secp384r1 (P-384). The SDK loads and signs with such keys; whether the Stark
+API accepts a request signed by one is the API's decision, and if it refuses
+one the failure appears on the first request. A key on any other curve is
+refused when the project or organization is created.
+
 The tools need Python 3 and nothing from PyPI; the header gate's cffi step is
 opt-in and skips loudly without it.
