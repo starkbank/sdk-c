@@ -26,6 +26,10 @@ env:
   # libsecp256k1 v0.7.1 by commit, as the release builds it: a tag can be moved.
   SECP256K1_REF: v0.7.1
   SECP256K1_COMMIT: 1a53f4961f337b4d166c25fce72ef0dc88806618
+  # OpenSSL as release.yml builds it, by commit, so the Linux build job tests the
+  # libcrypto that ships: Debian's libcrypto.a needs jitterentropy and zlib.
+  OPENSSL_REF: openssl-3.5.10
+  OPENSSL_COMMIT: 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
   # The drift checker reads sdk-python at the sha tests/reference/sdk-python.sha
   # pins and app-docs at its default branch. Neither is imported and neither is
   # written; both are inputs.
@@ -68,7 +72,15 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
             sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind pkg-config
-            echo "OPENSSL_PREFIX=/usr" >> "$GITHUB_ENV"
+            git init -q openssl-src
+            git -C openssl-src remote add origin https://github.com/openssl/openssl
+            git -C openssl-src fetch --depth 1 origin "$OPENSSL_COMMIT"
+            git -C openssl-src checkout -q FETCH_HEAD
+            (cd openssl-src \
+              && ./Configure linux-x86_64 no-shared no-dso no-tests no-autoload-config -fPIC --prefix="$PWD/../openssl-prefix" --libdir=lib \
+              && make -j"$(nproc)" build_libs \
+              && make install_dev)
+            echo "OPENSSL_PREFIX=$PWD/openssl-prefix" >> "$GITHUB_ENV"
             # Debian's libsecp256k1.a is not position-independent, so the shared
             # bundle cannot link it ("recompile with -fPIC"). Build the pinned commit
             # as the release does, with -fPIC, and put it ahead of the system one.
