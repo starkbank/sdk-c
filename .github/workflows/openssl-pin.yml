@@ -1,0 +1,38 @@
+name: OpenSSL pin
+
+# The private libcrypto in every shared bundle is pinned by commit in
+# release.yml's env, where Dependabot does not look. This compares that pin
+# with the newest openssl-3.5.* tag once a week and fails when a newer one
+# exists, so an OpenSSL security release is noticed and the SDK gets a patch
+# release (see SECURITY.md). The failed run is the notification.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  openssl-pin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: The pinned tag is the newest openssl-3.5.* tag
+        run: |
+          pinned=$(sed -n 's/^  OPENSSL_REF: //p' .github/workflows/release.yml)
+          latest=$(git ls-remote --tags --refs https://github.com/openssl/openssl 'refs/tags/openssl-3.5.*' \
+            | sed 's|.*refs/tags/||' | grep -E '^openssl-3\.5\.[0-9]+$' | sort -V | tail -n 1)
+          test -n "$pinned" && test -n "$latest" || {
+            echo "could not read the pinned or the latest OpenSSL tag" >&2
+            exit 1
+          }
+          echo "pinned ${pinned}, latest ${latest}"
+          test "$pinned" = "$latest" || {
+            echo "::error::release.yml pins ${pinned}, but ${latest} exists: bump OPENSSL_REF and OPENSSL_COMMIT, then cut a patch release"
+            exit 1
+          }
