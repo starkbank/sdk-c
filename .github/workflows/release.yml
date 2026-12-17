@@ -131,7 +131,7 @@ jobs:
           prefix="$PWD/secp256k1-prefix"
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" CFLAGS="-O2 -Werror"
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" test
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" dist
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" CHECK_NO_AUTOLOAD=1 dist
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" check-exports
 
       - name: What went into it
@@ -238,7 +238,7 @@ jobs:
         run: |
           make -C starkbank/sdk-c CFLAGS="-O2 -Werror"
           make -C starkbank/sdk-c test
-          make -C starkbank/sdk-c dist
+          make -C starkbank/sdk-c CHECK_NO_AUTOLOAD=1 dist
           make -C starkbank/sdk-c check-exports
 
       - name: What went into it
@@ -341,8 +341,10 @@ jobs:
           prefix="$PWD/secp256k1-prefix"
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" CFLAGS="-O2 -Werror"
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" test
-          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" dist
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" CHECK_NO_AUTOLOAD=1 dist
           make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" check-exports
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" test-winthreads
+          make -C starkbank/sdk-c SECP256K1_PREFIX="$prefix" OPENSSL_PREFIX="$PWD/openssl-prefix" test-winthreads-control
 
       - name: What went into it
         run: |

@@ -36,6 +36,13 @@ Out of scope here, in scope in the repository that owns it:
   `libsecp256k1`.
 - The API itself.
 
+## OpenSSL
+
+The shared bundles carry a private OpenSSL libcrypto, pinned by commit in
+`.github/workflows/release.yml`. A weekly workflow fails when a newer
+`openssl-3.5.*` tag exists, and an OpenSSL security release triggers an SDK
+patch release that bumps the pin.
+
 ## What this library never does
 
 - It has no HTTP client and no TLS. The host supplies a transport, so this

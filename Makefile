@@ -514,6 +514,16 @@ check-dist:
 	$(CC) -std=c99 -pedantic -Wall -Werror -I$(DIST_DIR)/include -o dist/consumer-check-shared \
 		tests/consumer.c -L$(DIST_DIR)/lib -lstarkbank_full $(DIST_RPATH)
 	$(DIST_RUN_ENV) dist/consumer-check-shared
+	# The release builds libcrypto with no-autoload-config. A config that demands
+	# fips=yes, which no provider in the bundle satisfies, would make the consumer's
+	# P-384 signature fail if the bundle read OPENSSL_CONF. Opt-in with
+	# CHECK_NO_AUTOLOAD=1, because a libcrypto.a from a package manager does read it.
+	@if [ -n "$(CHECK_NO_AUTOLOAD)" ]; then \
+		printf 'openssl_conf = openssl_init\n[openssl_init]\nalg_section = algs\n[algs]\ndefault_properties = fips=yes\n' > dist/fips.cnf; \
+		OPENSSL_CONF="$(CURDIR)/dist/fips.cnf" $(DIST_RUN_ENV) dist/consumer-check-shared || { \
+			echo "check-dist: the shared bundle read OPENSSL_CONF; libcrypto must be built with no-autoload-config" >&2; exit 1; }; \
+		rm -f dist/fips.cnf; \
+		echo "check-dist: the shared bundle ignores OPENSSL_CONF"; fi
 	@if [ "$(PLATFORM)" = "linux" ]; then \
 		readelf -d dist/consumer-check-shared | grep NEEDED | grep -q 'libstarkbank_full\.so' || { \
 			echo "check-dist: the shared consumer does not name libstarkbank_full in NEEDED"; exit 1; }; fi

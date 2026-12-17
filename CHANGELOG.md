@@ -29,6 +29,10 @@ name-keyed accessors.
   header against the curl bundle or an unpacked release tarball
 
 ### Changed
+- **Breaking:** the static bundles (`libstarkbank_full.a`, `libstarkbank_full_curl.a`) no longer
+  carry libcrypto, so a program linking one must now add `-lcrypto` and have
+  OpenSSL 3.0 or later installed. The next release is 0.3.0, not a patch
+  release.
 - The shared bundles carry a private OpenSSL libcrypto 3.5.10, built from a
   pinned commit with `no-shared no-dso no-autoload-config`, and the release
   builds libsecp256k1 from a pinned commit too. The static bundles do not carry

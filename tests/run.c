@@ -1333,6 +1333,56 @@ static void testP384(void)
     free(otherPem);
 }
 
+/* P-256 beside P-384: loading the key proves only that the facade accepted it,
+   so the first request a P-256 project signs must verify against its public
+   key too. */
+static void testP256(void)
+{
+    FakeTransport fake;
+    starkbank_user *user = NULL;
+    starkbank_client *client = NULL;
+    starkbank_entity *widget = NULL;
+    char *keyPem = readFixture("p256PrivateKey.pem");
+    char *publicPem = readFixture("p256PublicKey.pem");
+    char *otherPem = readFixture("publicKey.pem");
+    char message[1024];
+    int signedProject = 0;
+
+    startGroup("P-256 users sign requests");
+    if (keyPem == NULL || publicPem == NULL || otherPem == NULL) {
+        check("p256 fixtures", 0, NULL);
+        free(keyPem);
+        free(publicPem);
+        free(otherPem);
+        return;
+    }
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = widgetBody;
+    if (starkbank_project_new("5656565656565656", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, &user)
+            == STARKBANK_OK
+        && starkbank_client_new(user, &client) == STARKBANK_OK
+        && starkbank_client_set_transport(client, fakeTransport, &fake) == STARKBANK_OK
+        && starkbank_widget_get(client, "1", &widget, NULL) == STARKBANK_OK) {
+        snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+        signedProject = starkcore_auth_verify(publicPem, message, strlen(message),
+                                              fake.accessSignature) == STARKCORE_OK;
+    }
+    check("a P-256 project's Access-Signature verifies against its public key",
+          signedProject && equalStrings(fake.accessId, "project/5656565656565656"), NULL);
+    snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+    check("the P-256 signature does not verify against another key, a secp256k1 one",
+          starkcore_auth_verify(otherPem, message, strlen(message), fake.accessSignature)
+              != STARKCORE_OK, NULL);
+    check("the P-256 signature does not verify over a changed message",
+          starkcore_auth_verify(publicPem, "x", 1, fake.accessSignature) != STARKCORE_OK, NULL);
+    starkbank_entity_free(widget);
+    starkbank_client_free(client);
+    free(keyPem);
+    free(publicPem);
+    free(otherPem);
+}
+
 static void testFacade(void)
 {
     starkbank_user *project = NULL;
@@ -1444,6 +1494,7 @@ int main(void)
     testParse();
     testFacade();
     testP384();
+    testP256();
     testClientSetters();
 
     free(privatePem);
