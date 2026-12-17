@@ -18,6 +18,7 @@ name-keyed accessors.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
 ### Added
 - Project and organization keys may be prime256v1 or secp384r1 as well as
   secp256k1, through core-c 0.2.0. The SDK loads and signs with such keys;
