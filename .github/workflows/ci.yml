@@ -69,6 +69,22 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind pkg-config
             echo "OPENSSL_PREFIX=/usr" >> "$GITHUB_ENV"
+            # Debian's libsecp256k1.a is not position-independent, so the shared
+            # bundle cannot link it ("recompile with -fPIC"). Build the pinned commit
+            # as the release does, with -fPIC, and put it ahead of the system one.
+            git init -q secp256k1-src
+            git -C secp256k1-src remote add origin https://github.com/bitcoin-core/secp256k1
+            git -C secp256k1-src fetch --depth 1 origin "$SECP256K1_COMMIT"
+            git -C secp256k1-src checkout -q FETCH_HEAD
+            cmake -S secp256k1-src -B secp256k1-build -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+              -DSECP256K1_ENABLE_MODULE_RECOVERY=ON \
+              -DSECP256K1_BUILD_TESTS=OFF -DSECP256K1_BUILD_EXHAUSTIVE_TESTS=OFF \
+              -DSECP256K1_BUILD_BENCHMARK=OFF -DSECP256K1_BUILD_CTIME_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$PWD/secp256k1-prefix"
+            cmake --build secp256k1-build
+            cmake --install secp256k1-build
+            echo "SECP256K1_PREFIX=$PWD/secp256k1-prefix" >> "$GITHUB_ENV"
           else
             brew install secp256k1 openssl@3 pkgconf
             echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"

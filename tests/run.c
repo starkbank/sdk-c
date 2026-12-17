@@ -1170,9 +1170,11 @@ static void testErrors(void)
 
 /* ============================================================== parse */
 
-/* GET /public-key?limit=1 as the API answers it, with our fixture key
-   presented as Stark's, so the verify path is exercised end to end offline. */
-static void buildKeyReply(char *out, size_t capacity, const char *publicPem)
+/* GET /public-key?limit=10 as the API answers it, with our fixture key
+   presented as Stark's, so the verify path is exercised end to end offline.
+   A decoy key, when given, is listed first: the API returns up to ten keys
+   and the signature may belong to any of them. */
+static void buildKeyReply(char *out, size_t capacity, const char *publicPem, const char *decoyPem)
 {
     starkcore_json *reply = NULL;
     starkcore_json *keys = NULL;
@@ -1182,6 +1184,11 @@ static void buildKeyReply(char *out, size_t capacity, const char *publicPem)
 
     starkcore_json_new_object(&reply);
     starkcore_json_new_array(&keys);
+    if (decoyPem != NULL) {
+        starkcore_json_new_object(&key);
+        starkcore_json_set_string(key, "content", decoyPem);
+        starkcore_json_append(keys, key);
+    }
     starkcore_json_new_object(&key);
     starkcore_json_set_string(key, "content", publicPem);
     starkcore_json_append(keys, key);
@@ -1200,6 +1207,7 @@ static void testParse(void)
     const starkbank_entity *log = NULL;
     starkcore_user *signer = NULL;
     char *publicPem;
+    char *decoyPem;
     char *signature = NULL;
     char keyReply[4096];
     const char *body =
@@ -1217,7 +1225,7 @@ static void testParse(void)
     starkcore_user_free(signer);
 
     client = newClient(&fake);
-    buildKeyReply(keyReply, sizeof(keyReply), publicPem);
+    buildKeyReply(keyReply, sizeof(keyReply), publicPem, NULL);
     fake.reply = keyReply;
     check("a genuine signature verifies and the event envelope is unwrapped",
           starkbank_parse_and_verify(client, body, strlen(body), signature, &event, NULL)
@@ -1229,6 +1237,20 @@ static void testParse(void)
     starkbank_entity_free(event);
     event = NULL;
 
+    fake.calls = 0;
+    decoyPem = readFixture("p384PublicKey.pem");
+    if (decoyPem != NULL) {
+        buildKeyReply(keyReply, sizeof(keyReply), publicPem, decoyPem);
+        check("a genuine signature verifies when its key is second in the list",
+              starkbank_parse_and_verify(client, body, strlen(body), signature, &event, NULL)
+                  == STARKBANK_OK
+              && event != NULL, NULL);
+        starkbank_entity_free(event);
+        event = NULL;
+        free(decoyPem);
+    }
+    check("the key request asks for up to ten keys",
+          strstr(fake.url[0], "limit=10") != NULL, fake.url[0]);
     fake.calls = 0;
     check("a tampered body does not verify and hands back nothing",
           starkbank_parse_and_verify(client, "{\"event\":{\"id\":\"8\"}}",
