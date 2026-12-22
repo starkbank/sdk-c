@@ -991,6 +991,12 @@ namespace StarkBank
         [DllImport(Library, EntryPoint = "starkbank_allowed_installment_new", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StarkbankAllowedInstallmentNew(out IntPtr @out);
 
+        [DllImport(Library, EntryPoint = "starkbank_api_client_new", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StarkbankApiClientNew([MarshalAs(UnmanagedType.LPStr)] string id, int environment, [MarshalAs(UnmanagedType.LPStr)] string private_key_pem, [MarshalAs(UnmanagedType.LPStr)] string workspace_id, out IntPtr @out);
+
+        [DllImport(Library, EntryPoint = "starkbank_api_client_replace", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int StarkbankApiClientReplace(IntPtr api_client, [MarshalAs(UnmanagedType.LPStr)] string workspace_id, out IntPtr @out);
+
         [DllImport(Library, EntryPoint = "starkbank_balance_get", CallingConvention = CallingConvention.Cdecl)]
         public static extern int StarkbankBalanceGet(IntPtr client, out IntPtr @out, out IntPtr errors);
 

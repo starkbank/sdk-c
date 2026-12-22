@@ -124,6 +124,43 @@ STARKBANK_API int STARKBANK_CALL starkbank_organization_replace(
     return wrapUser(core, out);
 }
 
+STARKBANK_API int STARKBANK_CALL starkbank_api_client_new(const char *id, int environment,
+    const char *private_key_pem, const char *workspace_id, starkbank_user **out)
+{
+    starkcore_user *core = NULL;
+    int status;
+
+    if (out == NULL) {
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    *out = NULL;
+    status = starkcore_api_client_new(id, environment, private_key_pem, workspace_id, &core);
+    if (status != STARKCORE_OK) {
+        return status;
+    }
+    return wrapUser(core, out);
+}
+
+STARKBANK_API int STARKBANK_CALL starkbank_api_client_replace(
+    const starkbank_user *api_client, const char *workspace_id, starkbank_user **out)
+{
+    starkcore_user *core = NULL;
+    int status;
+
+    if (out == NULL) {
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    *out = NULL;
+    if (!isUser(api_client)) {
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    status = starkcore_api_client_replace(api_client->core, workspace_id, &core);
+    if (status != STARKCORE_OK) {
+        return status;
+    }
+    return wrapUser(core, out);
+}
+
 STARKBANK_API const char * STARKBANK_CALL starkbank_user_access_id(const starkbank_user *user)
 {
     if (!isUser(user)) {

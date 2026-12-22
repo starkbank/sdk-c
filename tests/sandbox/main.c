@@ -310,6 +310,28 @@ static int readOrganization(starkbank_user **out)
     return 0;
 }
 
+int readApiClient(starkbank_user **out)
+{
+    const char *id = readEnv("SANDBOX_API_CLIENT_ID");
+    const char *pem = readEnv("SANDBOX_API_CLIENT_PRIVATE_KEY");
+
+    *out = NULL;
+    if (id == NULL && pem == NULL) {
+        return 0;
+    }
+    if (id == NULL) {
+        return setupError(" is not set", "SANDBOX_API_CLIENT_ID");
+    }
+    if (pem == NULL) {
+        return setupError(" is not set", "SANDBOX_API_CLIENT_PRIVATE_KEY");
+    }
+    if (starkbank_api_client_new(id, STARKBANK_ENVIRONMENT_SANDBOX, pem, NULL, out)
+            != STARKBANK_OK) {
+        return setupError(" is not a valid PEM", "SANDBOX_API_CLIENT_PRIVATE_KEY");
+    }
+    return 0;
+}
+
 static int connectProject(starkbank_client **out)
 {
     const char *id = readEnv("SANDBOX_ID");
@@ -341,6 +363,7 @@ int main(void)
 {
     starkbank_client *client = NULL;
     starkbank_user *organization = NULL;
+    starkbank_user *apiClient = NULL;
     int selected[GROUP_COUNT];
     int status;
     int index;
@@ -350,6 +373,11 @@ int main(void)
         return status;
     }
     status = readOrganization(&organization);
+    if (status == 0) {
+        /* Only validated here, so a bad credential exits before any request. */
+        status = readApiClient(&apiClient);
+        starkbank_user_free(apiClient);
+    }
     if (status == 0) {
         status = selectGroups(readEnv("SANDBOX_ONLY"), selected);
     }

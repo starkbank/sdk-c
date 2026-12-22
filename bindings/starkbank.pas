@@ -1016,6 +1016,10 @@ function starkbank_abi_version: Integer; cdecl; external StarkbankLib name 'star
 
 function starkbank_allowed_installment_new(&out: PPstarkbank_entity): Integer; cdecl; external StarkbankLib name 'starkbank_allowed_installment_new';
 
+function starkbank_api_client_new(id: PAnsiChar; environment: Integer; private_key_pem: PAnsiChar; workspace_id: PAnsiChar; &out: PPstarkbank_user): Integer; cdecl; external StarkbankLib name 'starkbank_api_client_new';
+
+function starkbank_api_client_replace(api_client: Pstarkbank_user; workspace_id: PAnsiChar; &out: PPstarkbank_user): Integer; cdecl; external StarkbankLib name 'starkbank_api_client_replace';
+
 function starkbank_balance_get(client: Pstarkbank_client; &out: PPstarkbank_entity; errors: PPstarkbank_errors): Integer; cdecl; external StarkbankLib name 'starkbank_balance_get';
 
 function starkbank_boleto_create(client: Pstarkbank_client; boletos: Pstarkbank_list; &out: PPstarkbank_list; errors: PPstarkbank_errors): Integer; cdecl; external StarkbankLib name 'starkbank_boleto_create';

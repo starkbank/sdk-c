@@ -17,6 +17,8 @@ never bumps it: fields are not part of the ABI, which is the point of the
 name-keyed accessors.
 
 ## [Unreleased]
+### Added
+- ApiClient user
 
 ## [0.3.0] - 2026-12-17
 ### Added

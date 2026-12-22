@@ -176,7 +176,7 @@ extern "C" {
 
 /* --------------------------------------------------------- opaque handles */
 
-typedef struct starkbank_user starkbank_user;      /* a project or organization credential */
+typedef struct starkbank_user starkbank_user;      /* a project, organization or api client credential */
 typedef struct starkbank_client starkbank_client;  /* owns the user; pins host and sdk version */
 typedef struct starkbank_entity starkbank_entity;  /* one API object, tagged with its resource */
 typedef struct starkbank_list starkbank_list;      /* an owned array of entities: a page, a batch */
@@ -256,6 +256,17 @@ STARKBANK_API int STARKBANK_CALL starkbank_organization_replace(const starkbank_
     const char *workspace_id, starkbank_user **out);
 /* A new Organization with the same id, environment and key on another
    workspace; the original is untouched. python's organization.replace. */
+
+STARKBANK_API int STARKBANK_CALL starkbank_api_client_new(const char *id, int environment,
+    const char *private_key_pem, const char *workspace_id, starkbank_user **out);
+/* ApiClient credential, a starkbank_user and not a starkbank_client; the access
+   id is "api-client/{id}", and NULL or "" for workspace_id omits the
+   "/workspace/{id}" segment. */
+
+STARKBANK_API int STARKBANK_CALL starkbank_api_client_replace(const starkbank_user *api_client,
+    const char *workspace_id, starkbank_user **out);
+/* A new ApiClient with the same id, environment and key on another workspace;
+   the original is untouched. */
 
 STARKBANK_API const char * STARKBANK_CALL starkbank_user_access_id(const starkbank_user *user);
 /* The exact Access-Id header value, for a host that signs its own requests.
