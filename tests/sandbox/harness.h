@@ -6,8 +6,9 @@
  *
  * Every other file here is one group, and one group is one Plane card. A
  * group gets a client on the project credential and, when the organization
- * variables are set, the organization user; it reports through the four
- * functions below, and its output is the QA evidence for the card.
+ * variables are set, the organization user; the optional ApiClient comes from
+ * readApiClient. It reports through the four functions below, and its output
+ * is the QA evidence for the card.
  */
 
 #ifndef SANDBOX_HARNESS_H
@@ -79,6 +80,11 @@ void expectLog(const starkbank_client *client, const char *name, SandboxParamsFn
 /* Deletes id, printing ok or FAIL under name. */
 void deleteOne(const starkbank_client *client, const char *name, SandboxDeleteFn remove,
                const char *id);
+
+/* The ApiClient SANDBOX_API_CLIENT_ID and SANDBOX_API_CLIENT_PRIVATE_KEY name,
+   yours to free. Returns 0, with NULL in out when both are unset; or prints the
+   variable that is missing or invalid and returns 2. */
+int readApiClient(starkbank_user **out);
 
 void sandboxAuth(const starkbank_client *client, const starkbank_user *organization);
 void sandboxSignature(const starkbank_client *client, const starkbank_user *organization);

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "starkbank.h"
+#include "starkecdsa.h"
 #include "internal.h"
 #include "testresources.h"
 
@@ -1469,6 +1470,127 @@ static void testFacade(void)
           && starkbank_client_set_transport(NULL, NULL, NULL) == STARKCORE_ERROR_ARGUMENT, NULL);
 }
 
+/* A fresh secp256k1 pair as PEM. Returns 1, or 0 with whatever was built, which
+   the caller frees either way. */
+static int generateKeyPair(char **privateOut, char **publicOut)
+{
+    starkecdsa_private_key *key = NULL;
+    starkecdsa_public_key *publicKey = NULL;
+    int generated = starkecdsa_private_key_new(&key) == STARKECDSA_OK
+        && starkecdsa_private_key_to_pem(key, privateOut) == STARKECDSA_OK
+        && starkecdsa_private_key_public_key(key, &publicKey) == STARKECDSA_OK
+        && starkecdsa_public_key_to_pem(publicKey, publicOut) == STARKECDSA_OK;
+
+    starkecdsa_public_key_free(publicKey);
+    starkecdsa_private_key_free(key);
+    return generated;
+}
+
+static void testApiClient(void)
+{
+    FakeTransport fake;
+    starkbank_user *project = NULL;
+    starkbank_user *organization = NULL;
+    starkbank_user *apiClient = NULL;
+    starkbank_user *scoped = NULL;
+    starkbank_user *replaced = NULL;
+    starkbank_user *refused = NULL;
+    starkbank_client *client = NULL;
+    starkbank_entity *widget = NULL;
+    char *keyPem = NULL;
+    char *publicPem = NULL;
+    char message[1024];
+
+    startGroup("ApiClient");
+    if (!generateKeyPair(&keyPem, &publicPem)) {
+        check("an ApiClient key is generated", 0, NULL);
+        starkecdsa_free(keyPem);
+        starkecdsa_free(publicPem);
+        return;
+    }
+
+    check("an ApiClient omits the workspace segment when workspace_id is empty",
+          starkbank_api_client_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, "", &apiClient)
+              == STARKBANK_OK
+          && equalStrings(starkbank_user_access_id(apiClient), "api-client/1234"), NULL);
+    starkbank_user_free(apiClient);
+    check("an ApiClient omits the workspace segment when workspace_id is NULL",
+          starkbank_api_client_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, NULL, &apiClient)
+              == STARKBANK_OK
+          && equalStrings(starkbank_user_access_id(apiClient), "api-client/1234"), NULL);
+    check("an ApiClient carries its workspace in the access id",
+          starkbank_api_client_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, "9999", &scoped)
+              == STARKBANK_OK
+          && equalStrings(starkbank_user_access_id(scoped), "api-client/1234/workspace/9999"),
+          NULL);
+    check("replace returns an ApiClient on the new workspace and leaves the original untouched",
+          starkbank_api_client_replace(apiClient, "9999", &replaced) == STARKBANK_OK
+          && equalStrings(starkbank_user_access_id(replaced), "api-client/1234/workspace/9999")
+          && starkbank_user_environment(replaced) == STARKBANK_ENVIRONMENT_SANDBOX
+          && equalStrings(starkbank_user_access_id(apiClient), "api-client/1234"), NULL);
+
+    refused = apiClient;
+    check("an ApiClient with a bad key is refused at construction",
+          starkbank_api_client_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, "not a pem", NULL,
+                                   &refused) == STARKCORE_ERROR_PRIVATE_KEY
+          && refused == NULL, NULL);
+    check("a Project and an Organization keep their access ids and the ABI version",
+          starkbank_project_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, &project)
+              == STARKBANK_OK
+          && starkbank_organization_new("1234", STARKBANK_ENVIRONMENT_SANDBOX, keyPem, "9999",
+                                        &organization) == STARKBANK_OK
+          && equalStrings(starkbank_user_access_id(project), "project/1234")
+          && equalStrings(starkbank_user_access_id(organization),
+                          "organization/1234/workspace/9999")
+          && starkbank_abi_version() == 1, NULL);
+    refused = apiClient;
+    check("starkbank_api_client_replace refuses NULL",
+          starkbank_api_client_replace(NULL, "9999", &refused) == STARKCORE_ERROR_ARGUMENT
+          && refused == NULL, NULL);
+    refused = apiClient;
+    check("starkbank_api_client_replace refuses a Project",
+          starkbank_api_client_replace(project, "9999", &refused) == STARKCORE_ERROR_ARGUMENT
+          && refused == NULL, NULL);
+    refused = apiClient;
+    check("starkbank_api_client_replace refuses an Organization",
+          starkbank_api_client_replace(organization, "9999", &refused) == STARKCORE_ERROR_ARGUMENT
+          && refused == NULL, NULL);
+    refused = apiClient;
+    check("starkbank_organization_replace refuses an ApiClient",
+          starkbank_organization_replace(apiClient, "9999", &refused) == STARKCORE_ERROR_ARGUMENT
+          && refused == NULL, NULL);
+
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = widgetBody;
+    check("a client built on an ApiClient sends its access id",
+          starkbank_client_new(apiClient, &client) == STARKBANK_OK
+          && starkbank_client_set_transport(client, fakeTransport, &fake) == STARKBANK_OK
+          && starkbank_widget_get(client, "1", &widget, NULL) == STARKBANK_OK
+          && equalStrings(fake.accessId, "api-client/1234"), fake.accessId);
+    snprintf(message, sizeof(message), "%s:%s:", fake.accessId, fake.accessTime);
+    check("an ApiClient's Access-Signature verifies against its public key",
+          starkcore_auth_verify(publicPem, message, strlen(message), fake.accessSignature)
+              == STARKCORE_OK, NULL);
+    starkbank_entity_free(widget);
+    widget = NULL;
+    starkbank_client_free(client);
+
+    client = newClient(&fake);
+    fake.reply = widgetBody;
+    check("set_user swaps a Project for an ApiClient, which signs the next request",
+          starkbank_client_set_user(client, replaced) == STARKBANK_OK
+          && starkbank_widget_get(client, "1", &widget, NULL) == STARKBANK_OK
+          && equalStrings(fake.accessId, "api-client/1234/workspace/9999"), fake.accessId);
+    starkbank_entity_free(widget);
+    starkbank_client_free(client);
+    starkbank_user_free(project);
+    starkbank_user_free(organization);
+    starkbank_user_free(scoped);
+    starkecdsa_free_secret(keyPem, strlen(keyPem));
+    starkecdsa_free(publicPem);
+}
+
 static void testClientSetters(void)
 {
     starkbank_client *client = NULL;
@@ -1515,6 +1637,7 @@ int main(void)
     testErrors();
     testParse();
     testFacade();
+    testApiClient();
     testP384();
     testP256();
     testClientSetters();

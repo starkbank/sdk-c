@@ -38,6 +38,32 @@ C89-clean, uses no `long`, no `bool` and no stdint, and every declaration
 carries `STARKBANK_API` and `STARKBANK_CALL` - so a Delphi header translator,
 an FFI generator and MSVC can all read it. `make check-header` proves that.
 
+### ApiClient
+
+A `starkbank_user` is a Project, an Organization or an ApiClient, and
+`starkbank_client_new` and `starkbank_client_set_user` take any of the three.
+An ApiClient has an id, an environment, a private key and an optional
+workspace id:
+
+```c
+starkbank_user *apiClient = NULL;
+starkbank_user *replaced = NULL;
+starkbank_client *client = NULL;
+
+/* Access-Id: api-client/5656565656565656 */
+starkbank_api_client_new("5656565656565656", STARKBANK_ENVIRONMENT_SANDBOX,
+                         privateKeyPem, NULL, &apiClient);
+
+/* Access-Id: api-client/5656565656565656/workspace/4848484848484848 */
+starkbank_api_client_replace(apiClient, "4848484848484848", &replaced);
+
+starkbank_client_new(replaced, &client);   /* the client now owns replaced */
+starkbank_user_free(apiClient);
+```
+
+Pass the workspace id instead of `NULL` to `starkbank_api_client_new` to set it
+from the start.
+
 ### Resources in this build
 
 | resource | verbs | notes |
@@ -251,6 +277,8 @@ export SANDBOX_ID=...                        # project id
 export SANDBOX_PRIVATE_KEY="$(cat key.pem)"  # project private key
 export SANDBOX_ORGANIZATION_ID=...           # optional, for workspace checks
 export SANDBOX_ORGANIZATION_PRIVATE_KEY=...  # optional
+export SANDBOX_API_CLIENT_ID=...             # optional, for the ApiClient check
+export SANDBOX_API_CLIENT_PRIVATE_KEY=...    # optional
 export SANDBOX_WORKSPACE_ID=...              # optional: the workspace whose picture the
                                              # account group may overwrite
 export SANDBOX_CENTER_ID=...                 # optional, for PaymentRequest
@@ -319,11 +347,11 @@ archives or the static bundle adds `-lcrypto` after `-lsecp256k1`; the shared
 bundle needs nothing, and `make bundle` stops with a message when no static
 `libcrypto.a` is found for it.
 
-Project and organization keys may be secp256k1, prime256v1 (P-256) or
-secp384r1 (P-384). The SDK loads and signs with such keys; whether the Stark
+Project, organization and ApiClient keys may be secp256k1, prime256v1 (P-256)
+or secp384r1 (P-384). The SDK loads and signs with such keys; whether the Stark
 API accepts a request signed by one is the API's decision, and if it refuses
 one the failure appears on the first request. A key on any other curve is
-refused when the project or organization is created.
+refused when the project, organization or ApiClient is created.
 
 The tools need Python 3 and nothing from PyPI; the header gate's cffi step is
 opt-in and skips loudly without it.
